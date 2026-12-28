@@ -4,135 +4,260 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101827">
-<title>Private AI｜AI 助理</title>
+<title>Private AI｜本機 AI 助理</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--panel2:#18263d;--line:#293a55;--text:#e8eef8;--muted:#9aabc3;--accent:#71a7ff;--good:#70d6a0;--bad:#ff8585}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
 main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}h1{font-size:23px;margin:0}h2{font-size:16px;margin:0 0 12px}.sub,.hint{color:var(--muted);font-size:13px;line-height:1.5}.pill{border:1px solid var(--line);border-radius:999px;padding:6px 10px;color:var(--muted);font-size:12px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px;margin:12px 0}.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}button,select,input,textarea{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:11px}button{cursor:pointer}button.primary{background:#285a9d;border-color:#3976bd}button:disabled{opacity:.5;cursor:not-allowed}input,select{max-width:100%;min-width:0}.grow{flex:1;min-width:180px}#status{font-size:13px;line-height:1.5;color:var(--muted);white-space:pre-wrap;margin-top:10px}.status-good{color:var(--good)!important}.status-bad{color:var(--bad)!important}
-#chat{height:min(48vh,520px);overflow:auto;background:#0d1728;border:1px solid var(--line);border-radius:12px;padding:12px}.msg{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:0 0 12px}.msg b{color:var(--accent)}.msg .body{margin-top:4px}.composer{display:flex;gap:8px;margin-top:10px}.composer textarea{flex:1;min-width:0;resize:vertical;min-height:48px;max-height:160px}.log{max-height:180px;overflow:auto;font:12px/1.5 ui-monospace,monospace;background:#0a1220;border-radius:10px;padding:10px;white-space:pre-wrap;color:#aebed4}.small{font-size:12px}.danger{border-color:#70404a}.lockbox{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.lockbox input{flex:1;min-width:130px}.field{display:flex;flex-direction:column;gap:6px;flex:1;min-width:190px}.field label{font-size:13px;color:var(--muted)}.notice{border-left:3px solid var(--accent);padding:8px 10px;background:#17263b;border-radius:6px}.hidden{display:none!important}
-@media(max-width:520px){.composer{align-items:stretch}.composer button{padding-inline:13px}.field{min-width:100%}button,select,input,textarea{font-size:16px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px;margin:12px 0}.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}button,select,input,textarea{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:11px}button{cursor:pointer}button.primary{background:#285a9d;border-color:#3976bd}button:disabled{opacity:.5;cursor:not-allowed}input,select{max-width:100%}.grow{flex:1;min-width:180px}#status{font-size:13px;line-height:1.5;color:var(--muted);white-space:pre-wrap;margin-top:10px}.status-good{color:var(--good)!important}.status-bad{color:var(--bad)!important}
+#chat{height:min(48vh,520px);overflow:auto;background:#0d1728;border:1px solid var(--line);border-radius:12px;padding:12px}.msg{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:0 0 12px}.msg b{color:var(--accent)}.msg .body{margin-top:4px}.composer{display:flex;gap:8px;margin-top:10px}.composer textarea{flex:1;min-width:0;resize:vertical;min-height:48px;max-height:160px}.log{max-height:180px;overflow:auto;font:12px/1.5 ui-monospace,monospace;background:#0a1220;border-radius:10px;padding:10px;white-space:pre-wrap;color:#aebed4}.small{font-size:12px}.danger{border-color:#70404a}.lockbox{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.lockbox input{flex:1;min-width:130px}
 </style>
 </head>
 <body>
 <main>
   <div class="top">
-    <div><h1>Private AI</h1><div class="sub">多供應商 AI 助理・本機對話記錄</div></div>
-    <span class="pill" id="privacyBadge">尚未連線</span>
+    <div><h1>Private AI</h1><div class="sub">本機模型下載・本機推論・隱私優先外援</div></div>
+    <span class="pill" id="privacyBadge">本機模式</span>
   </div>
 
   <section class="card">
     <h2>安全鎖定</h2>
     <div class="lockbox">
       <input id="pinInput" type="password" inputmode="numeric" autocomplete="new-password" placeholder="設定或輸入本機 PIN">
-      <button id="setPinBtn">設定 PIN</button><button id="lockBtn">立即鎖定</button>
+      <button id="setPinBtn">設定 PIN</button>
+      <button id="lockBtn">立即鎖定</button>
     </div>
     <p class="hint" id="lockHint">首次使用可設定 PIN。PIN 只用於此瀏覽器的介面鎖定，不是加密金鑰；請勿將它當作資料加密保護。</p>
   </section>
 
   <section class="card" id="appArea">
-    <h2>AI 連線設定</h2>
+    <h2>模型</h2>
     <div class="row">
-      <div class="field"><label for="modeSelect">運作模式</label>
-        <select id="modeSelect"><option value="cloud">雲端運作</option><option value="local">本機運作</option></select>
-      </div>
-      <div class="field"><label for="providerSelect">AI 供應商</label>
-        <select id="providerSelect">
-          <option value="openai">OpenAI GPT</option><option value="anthropic">Anthropic Claude</option>
-          <option value="google">Google Gemini</option><option value="meta">Meta Llama</option>
-          <option value="microsoft">Microsoft Phi</option>
-        </select>
-      </div>
+      <select id="modelSelect" class="grow">
+        <option value="">按「搜尋相容模型」載入可用清單</option>
+      </select>
+      <button id="scanBtn">搜尋相容模型</button>
+      <button class="primary" id="loadBtn">載入模型</button>
+      <button id="unloadBtn">卸載</button>
     </div>
-    <div id="cloudSettings">
-      <div class="field" style="margin-top:12px"><label for="backendUrl">安全 API 後端網址（HTTPS）</label>
-        <input id="backendUrl" type="url" inputmode="url" placeholder="https://your-domain.example/api/chat" autocomplete="url">
-      </div>
-      <p class="hint">請填入你自行部署的安全後端網址。API 金鑰必須只存在後端環境變數／密鑰管理服務，不能放在此 HTML、瀏覽器或 GitHub Pages。此頁不會直接呼叫供應商 API。</p>
+    <div id="status">尚未載入模型。請先確認使用支援 WebGPU 的瀏覽器，並透過 HTTPS 或 localhost 開啟。</div>
+    <p class="hint">模型檔案首次使用時從網路下載並快取在此瀏覽器；下載後推論在本機執行，不需 API 金鑰。模型清單由 WebLLM 實際內建清單取得，只列出 Llama／Phi，不會假裝未驗證的模型可用。iPhone 若記憶體不足，可能無法載入較大的模型。</p>
+  </section>
+
+  <section class="card" id="helperArea">
+    <h2>複雜問題外援（免費／隱私優先）</h2>
+    <p class="hint">本機先做基本匿名化，再準備外援提示詞。免費且未登入的 Gemini／ChatGPT 沒有可依賴的公開自動提交介面，因此此版本不會偷偷傳送，也不能保證全自動取回答案；會開啟網站並複製匿名化內容，需由你貼上送出、再貼回本機對話。</p>
+    <div class="row">
+      <select id="helperProvider" class="grow" aria-label="外援平台">
+        <option value="gemini">Google Gemini</option>
+        <option value="chatgpt">ChatGPT</option>
+      </select>
+      <button id="helperBtn">匿名整理並開啟外援</button>
     </div>
-    <div id="localSettings" class="hidden">
-      <div class="field" style="margin-top:12px"><label for="localModel">本機模型</label>
-        <select id="localModel"><option value="">尚無已驗證可用的本機模型</option></select>
-      </div>
-      <p class="hint">目前沒有在此版本中完成模型與 iPhone Safari/WebGPU 執行環境的相容性驗證，因此本機推論保持停用；不會假裝已載入或已連線。</p>
-    </div>
-    <div class="row" style="margin-top:12px"><button class="primary" id="connectBtn">檢查並啟用</button><button id="disconnectBtn">中斷連線</button></div>
-    <div id="status" role="status" aria-live="polite">尚未設定。請選擇供應商與運作模式。</div>
-    <p class="hint" id="providerStatus"></p>
+    <p class="hint" id="helperStatus">不使用 API、不要求登入本程式、不會自動傳送。匿名化是規則式處理，不能保證辨識所有個資；送出前請自行檢查。</p>
   </section>
 
   <section class="card" id="chatArea">
-    <h2>對話</h2><div id="chat" aria-live="polite"></div>
-    <div class="composer"><textarea id="prompt" placeholder="輸入訊息…（Enter 送出，Shift+Enter 換行）"></textarea><button class="primary" id="sendBtn" disabled>送出</button></div>
-    <div class="row" style="margin-top:9px"><button id="clearBtn">清除畫面與本機記錄</button><span class="hint">對話記錄只存於此瀏覽器的 localStorage。</span></div>
+    <h2>對話</h2>
+    <div id="chat" aria-live="polite"></div>
+    <div class="composer">
+      <textarea id="prompt" placeholder="輸入訊息…（Enter 送出，Shift+Enter 換行）"></textarea>
+      <button class="primary" id="sendBtn" disabled>送出</button>
+    </div>
+    <div class="row" style="margin-top:9px">
+      <button id="clearBtn">清除畫面與本機記錄</button>
+      <span class="hint">對話記錄只存於此瀏覽器的 localStorage。</span>
+    </div>
   </section>
 
-  <section class="card"><h2>系統紀錄</h2><div class="log" id="log" aria-live="polite">等待執行……</div></section>
+  <section class="card">
+    <h2>系統紀錄</h2>
+    <div class="log" id="log" aria-live="polite">等待執行……</div>
+  </section>
 </main>
 
 <div id="lockOverlay" hidden style="position:fixed;inset:0;background:#070d18f5;z-index:10;display:none;align-items:center;justify-content:center;padding:22px">
-  <div class="card" style="width:min(420px,100%);text-align:center"><h2>Private AI 已鎖定</h2><p class="hint">輸入 PIN 以解鎖此頁面。</p>
+  <div class="card" style="width:min(420px,100%);text-align:center">
+    <h2>Private AI 已鎖定</h2><p class="hint">輸入 PIN 以解鎖此頁面。</p>
     <input id="unlockInput" type="password" inputmode="numeric" placeholder="PIN" style="width:100%;margin:8px 0">
-    <button class="primary" id="unlockBtn" style="width:100%">解鎖</button><p id="unlockError" class="hint"></p>
+    <button class="primary" id="unlockBtn" style="width:100%">解鎖</button>
+    <p id="unlockError" class="hint"></p>
   </div>
 </div>
 
-<script>
-"use strict";
+<script type="module">
 const $ = id => document.getElementById(id);
-const HISTORY_KEY="private-ai-history-v3", PIN_KEY="private-ai-pin-v1";
-let connected=false, locked=false, busy=false, messages=loadHistory();
-let activeProvider=null, activeMode=null, backendUrl="";
-const providerNames={openai:"OpenAI GPT",anthropic:"Anthropic Claude",google:"Google Gemini",meta:"Meta Llama",microsoft:"Microsoft Phi"};
-function log(message,type=""){const line=`[${new Date().toLocaleTimeString("zh-TW",{hour12:false})}] ${message}`;$("log").textContent+=($("log").textContent?"\n":"")+line;$("log").scrollTop=$("log").scrollHeight;$("status").textContent=message;$("status").className=type==="error"?"status-bad":type==="ok"?"status-good":"";}
-function loadHistory(){try{const v=JSON.parse(localStorage.getItem(HISTORY_KEY)||"[]");return Array.isArray(v)?v.filter(x=>x&&typeof x.content==="string"&&["user","assistant"].includes(x.role)):[]}catch{return [];}}
-function saveHistory(){try{localStorage.setItem(HISTORY_KEY,JSON.stringify(messages.slice(-100)));}catch(e){log("無法儲存對話記錄："+e.message,"error");}}
-function renderChat(){$("chat").replaceChildren();for(const m of messages){const wrap=document.createElement("div");wrap.className="msg";const label=document.createElement("b");label.textContent=m.role==="user"?"你":"Private AI";const body=document.createElement("div");body.className="body";body.textContent=m.content;wrap.append(label,body);$("chat").append(wrap);}$("chat").scrollTop=$("chat").scrollHeight;}
-renderChat();
-function hasPin(){try{return Boolean(localStorage.getItem(PIN_KEY));}catch{return false;}}
-function showLock(show){locked=show;const overlay=$("lockOverlay");overlay.hidden=!show;overlay.style.display=show?"flex":"none";$("appArea").style.filter=show?"blur(5px)":"none";$("chatArea").style.filter=show?"blur(5px)":"none";if(show)$("unlockInput").focus();}
-$("setPinBtn").addEventListener("click",()=>{const pin=$("pinInput").value.trim();if(pin.length<4){$("lockHint").textContent="PIN 至少需要 4 個字元。";return;}try{localStorage.setItem(PIN_KEY,pin);$("pinInput").value="";$("lockHint").textContent="PIN 已設定。此功能只鎖定介面，不會加密瀏覽器儲存資料。";log("本機介面 PIN 已設定。","ok");}catch(e){log("無法儲存 PIN："+e.message,"error");}});
-$("lockBtn").addEventListener("click",()=>{if(!hasPin()){$("lockHint").textContent="請先設定 PIN。";return;}showLock(true);});
-$("unlockBtn").addEventListener("click",()=>{let pin=null;try{pin=localStorage.getItem(PIN_KEY);}catch{}if($("unlockInput").value===pin&&pin){$("unlockInput").value="";$("unlockError").textContent="";showLock(false);log("已解除介面鎖定。","ok");}else $("unlockError").textContent="PIN 不正確。";});
-$("unlockInput").addEventListener("keydown",e=>{if(e.key==="Enter")$("unlockBtn").click();});
-function updateModeUI(){const cloud=$("modeSelect").value==="cloud";$("cloudSettings").classList.toggle("hidden",!cloud);$("localSettings").classList.toggle("hidden",cloud);$("privacyBadge").textContent=cloud?"雲端模式（未連線）":"本機模式（未啟用）";disconnect();}
-function providerExplanation(){const p=$("providerSelect").value,m=$("modeSelect").value;if(m==="local"){return (p==="meta"||p==="microsoft")?`${providerNames[p]}：尚未設定。必須先確認具體模型、量化版本、執行框架及此裝置支援度。`:`${providerNames[p]}：此供應商的本機執行方式尚未在本頁完成驗證，無法啟用。`;}return ["openai","anthropic","google"].includes(p)?`${providerNames[p]}：需由安全 API 後端代為呼叫；目前僅在後端網址有效且測試成功後才會啟用。`:`${providerNames[p]}：雲端後端尚未設定此供應商的模型與 API 整合，狀態為「尚未設定」。`;}
-function disconnect(){connected=false;activeProvider=null;activeMode=null;backendUrl="";$("sendBtn").disabled=true;}
-$("modeSelect").addEventListener("change",()=>{updateModeUI();$("providerStatus").textContent=providerExplanation();log("運作模式已變更，請重新檢查連線。");});
-$("providerSelect").addEventListener("change",()=>{disconnect();$("providerStatus").textContent=providerExplanation();log("供應商已變更，尚未連線。");});
-async function connect(){disconnect();const mode=$("modeSelect").value,p=$("providerSelect").value;$("providerStatus").textContent=providerExplanation();
- if(mode==="local"){log(providerExplanation(),"error");return;}
- if(!["openai","anthropic","google"].includes(p)){log(`${providerNames[p]} 尚未設定：此版本沒有對應的已驗證安全後端。`,"error");return;}
- const raw=$("backendUrl").value.trim();if(!raw){log("尚未設定安全 API 後端網址。請先部署後端，勿將 API 金鑰放入 HTML。","error");return;}
- let url;try{url=new URL(raw);}catch{log("後端網址格式無效。","error");return;}
- if(url.protocol!=="https:"&&!(url.protocol==="http:"&&["localhost","127.0.0.1"].includes(url.hostname))){log("後端必須使用 HTTPS（localhost 開發例外）。","error");return;}
- if(!window.fetch){log("此瀏覽器不支援 fetch。","error");return;}
- // 只驗證後端是否回應健康檢查；不把成功的 HTTP 回應冒充模型已可用。
- try{log("正在檢查安全後端…");const healthUrl=new URL(url.href);healthUrl.pathname=healthUrl.pathname.replace(/\/$/,"")+"/health";
- const res=await fetch(healthUrl.href,{method:"GET",headers:{Accept:"application/json"},cache:"no-store"});
- if(!res.ok)throw new Error(`健康檢查回傳 HTTP ${res.status}`);
- const data=await res.json();if(data.status!=="ok"||!Array.isArray(data.providers)||!data.providers.includes(p))throw new Error("後端未回報 status: ok 或未宣告支援此供應商。");
- connected=true;activeProvider=p;activeMode=mode;backendUrl=url.href;$("sendBtn").disabled=false;$("privacyBadge").textContent="雲端模式（已驗證後端）";log(`安全後端已回應，並宣告支援 ${providerNames[p]}。模型實際可用性仍由每次 API 回應確認。`,"ok");
- }catch(e){log("後端檢查失敗："+(e?.message||String(e)),"error");}
+const HISTORY_KEY = "private-ai-history-v2";
+const PIN_KEY = "private-ai-pin-v1";
+let engine = null, loading = false, locked = false, webllmModule = null;
+let messages = loadHistory();
+
+function log(message, type="") {
+  const line = `[${new Date().toLocaleTimeString("zh-TW",{hour12:false})}] ${message}`;
+  $("log").textContent += ( $("log").textContent ? "\n" : "" ) + line;
+  $("log").scrollTop = $("log").scrollHeight;
+  $("status").textContent = message;
+  $("status").className = type === "error" ? "status-bad" : type === "ok" ? "status-good" : "";
 }
-$("connectBtn").addEventListener("click",connect);
-$("disconnectBtn").addEventListener("click",()=>{disconnect();$("privacyBadge").textContent=$("modeSelect").value==="cloud"?"雲端模式（未連線）":"本機模式（未啟用）";log("已中斷連線。");});
-async function send(){const prompt=$("prompt").value.trim();if(!prompt||!connected||busy||locked)return;if(activeMode!=="cloud"||!backendUrl)return;
- $("prompt").value="";messages.push({role:"user",content:prompt});renderChat();saveHistory();busy=true;$("sendBtn").disabled=true;
- try{const res=await fetch(backendUrl,{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},cache:"no-store",body:JSON.stringify({provider:activeProvider,messages:messages.slice(-24).map(m=>({role:m.role,content:m.content}))})});
- if(!res.ok)throw new Error(`API 後端回傳 HTTP ${res.status}`);const data=await res.json();
- const answer=typeof data.reply==="string"?data.reply:(typeof data.content==="string"?data.content:(data.choices?.[0]?.message?.content??null));
- if(typeof answer!=="string"||!answer.trim())throw new Error("後端回應格式不符；預期 reply、content 或 OpenAI 相容 choices[0].message.content。");
- messages.push({role:"assistant",content:answer});renderChat();saveHistory();
- }catch(e){log("生成失敗："+(e?.message||String(e)),"error");}
- finally{busy=false;$("sendBtn").disabled=!connected;}
+function loadHistory(){
+  try { const v=JSON.parse(localStorage.getItem(HISTORY_KEY)||"[]"); return Array.isArray(v)?v:[]; }
+  catch { return []; }
+}
+function saveHistory(){
+  try { localStorage.setItem(HISTORY_KEY,JSON.stringify(messages.slice(-100))); }
+  catch(e){ log("無法儲存對話記錄："+e.message,"error"); }
+}
+function renderChat(){
+  $("chat").replaceChildren();
+  for(const m of messages){
+    const wrap=document.createElement("div"); wrap.className="msg";
+    const label=document.createElement("b"); label.textContent=m.role==="user"?"你":"Private AI";
+    const body=document.createElement("div"); body.className="body"; body.textContent=m.content;
+    wrap.append(label,body); $("chat").append(wrap);
+  }
+  $("chat").scrollTop=$("chat").scrollHeight;
+}
+renderChat();
+
+function hasPin(){ return Boolean(localStorage.getItem(PIN_KEY)); }
+function showLock(show){
+  locked=show;
+  const overlay=$("lockOverlay");
+  overlay.hidden=!show; overlay.style.display=show?"flex":"none";
+  $("appArea").style.filter=show?"blur(5px)":"none";
+  $("chatArea").style.filter=show?"blur(5px)":"none";
+  if(show) $("unlockInput").focus();
+}
+$("setPinBtn").addEventListener("click",()=>{
+  const pin=$("pinInput").value.trim();
+  if(pin.length<4){ $("lockHint").textContent="PIN 至少需要 4 個字元。"; return; }
+  localStorage.setItem(PIN_KEY,pin); $("pinInput").value="";
+  $("lockHint").textContent="PIN 已設定。提醒：此功能只鎖定介面，不會加密瀏覽器儲存資料。";
+  log("本機介面 PIN 已設定。","ok");
+});
+$("lockBtn").addEventListener("click",()=>{ if(!hasPin()){ $("lockHint").textContent="請先設定 PIN。"; return; } showLock(true); });
+$("unlockBtn").addEventListener("click",()=>{
+  if($("unlockInput").value===localStorage.getItem(PIN_KEY)){
+    $("unlockInput").value=""; $("unlockError").textContent=""; showLock(false); log("已解除介面鎖定。","ok");
+  } else { $("unlockError").textContent="PIN 不正確。"; }
+});
+$("unlockInput").addEventListener("keydown",e=>{if(e.key==="Enter")$("unlockBtn").click();});
+
+function checkEnvironment(){
+  if(!window.isSecureContext) throw new Error("目前不是安全環境。請透過 HTTPS 或 localhost 開啟。");
+  if(!window.indexedDB) throw new Error("此瀏覽器未提供 IndexedDB，無法快取模型。");
+  if(!navigator.gpu) throw new Error("找不到 WebGPU。請使用支援 WebGPU 的新版瀏覽器；iPhone Safari 是否可用仍取決於 iOS 版本與裝置能力。");
+}
+async function scanModels(){
+  try{
+    checkEnvironment();
+    log("正在取得 WebLLM 內建模型清單……");
+    if(!webllmModule) webllmModule=await import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/+esm");
+    const list=webllmModule?.prebuiltAppConfig?.model_list;
+    if(!Array.isArray(list)) throw new Error("WebLLM 沒有提供有效的 model_list；已停止，避免發生 model_list.find 錯誤。");
+    const supported=list.filter(x=>x && typeof x.model_id==="string" && /llama|phi/i.test(x.model_id));
+    if(!supported.length) throw new Error("目前 WebLLM 版本沒有找到內建 Llama／Phi 模型。");
+    const select=$("modelSelect"), previous=select.value;
+    select.replaceChildren();
+    for(const item of supported){
+      const option=document.createElement("option"); option.value=item.model_id; option.textContent=item.model_id;
+      select.append(option);
+    }
+    if(supported.some(x=>x.model_id===previous)) select.value=previous;
+    else {
+      const preferred=supported.find(x=>/Llama-3\.2-1B/i.test(x.model_id)) || supported.find(x=>/Llama/i.test(x.model_id)) || supported[0];
+      select.value=preferred.model_id;
+    }
+    log(`找到 ${supported.length} 個內建 Llama／Phi 模型。請依裝置記憶體選擇。`,"ok");
+  }catch(err){log("搜尋模型失敗："+(err?.message||String(err)),"error");}
+}
+async function loadModel(){
+  if(loading) return;
+  if(engine){ log("模型已經載入。","ok"); return; }
+  loading=true; $("loadBtn").disabled=true;
+  try{
+    checkEnvironment();
+    if(!webllmModule) webllmModule=await import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/+esm");
+    const baseConfig=webllmModule?.prebuiltAppConfig;
+    if(!baseConfig || !Array.isArray(baseConfig.model_list)) throw new Error("WebLLM 內建模型清單不存在；請確認套件或 CDN 載入狀態。");
+    const model=$("modelSelect").value;
+    const modelRecord=baseConfig.model_list.find(item=>item?.model_id===model);
+    if(!model || !modelRecord || !/llama|phi/i.test(modelRecord.model_id)) throw new Error("請先搜尋並選擇清單中已驗證存在的 Llama／Phi 模型。");
+    log("正在下載並初始化模型："+model);
+    const appConfig={...baseConfig,cacheBackend:"indexeddb"};
+    engine=await webllmModule.CreateMLCEngine(model,{
+      appConfig,
+      initProgressCallback:(p)=>{
+        const text=p.text||"模型初始化中";
+        $("status").textContent=text+(p.progress!==undefined?` (${Math.round(p.progress*100)}%)`:"");
+      }
+    });
+    $("sendBtn").disabled=false;
+    log("模型載入完成；後續對話由本機模型處理。","ok");
+  }catch(err){
+    engine=null;
+    const msg=err?.message||String(err);
+    log("模型載入失敗："+msg,"error");
+    if(/caches|Cache Storage/i.test(msg)) log("瀏覽器或 WebLLM 執行環境仍呼叫 Cache API；本程式已指定 IndexedDB 快取，請更新 Safari／瀏覽器後重試。","error");
+  }finally{loading=false;$("loadBtn").disabled=false;}
+}
+$("scanBtn").addEventListener("click",scanModels);
+$("loadBtn").addEventListener("click",loadModel);
+$("unloadBtn").addEventListener("click",async()=>{
+  if(engine){try{await engine.unload();}catch(e){log("卸載提示："+e.message);}engine=null;}
+  $("sendBtn").disabled=true; log("模型已卸載。");
+});
+async function send(){
+  const prompt=$("prompt").value.trim();
+  if(!prompt||!engine||loading||locked)return;
+  $("prompt").value=""; messages.push({role:"user",content:prompt}); renderChat(); saveHistory();
+  $("sendBtn").disabled=true;
+  try{
+    const response=await engine.chat.completions.create({
+      messages:messages.slice(-24).map(m=>({role:m.role,content:m.content})),
+      temperature:0.7,max_tokens:768
+    });
+    const answer=response.choices?.[0]?.message?.content??"（模型沒有回傳文字）";
+    messages.push({role:"assistant",content:answer}); renderChat(); saveHistory();
+  }catch(e){log("生成失敗："+(e?.message||String(e)),"error");}
+  finally{$("sendBtn").disabled=!engine;}
 }
 $("sendBtn").addEventListener("click",send);
 $("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send();}});
-$("clearBtn").addEventListener("click",()=>{if(!confirm("確定清除本機對話記錄？"))return;messages=[];localStorage.removeItem(HISTORY_KEY);renderChat();log("本機對話記錄已清除。","ok");});
-updateModeUI();$("providerStatus").textContent=providerExplanation();
-if(hasPin())$("lockHint").textContent="已設定本機 PIN。按「立即鎖定」可鎖定介面。";
-log("本機記憶與對話載入完成。","ok");log("Private AI 初始化完成；所有未設定供應商均保持停用。");
+function anonymizeForExternal(text){
+  let out=String(text||"");
+  out=out.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[電子郵件]");
+  out=out.replace(/(?<!\d)(?:\+?886[- ]?)?0?9\d{2}[- ]?\d{3}[- ]?\d{3}(?!\d)/g,"[手機號碼]");
+  out=out.replace(/(?<!\d)(?:\d{8,16})(?!\d)/g,"[疑似帳號或識別碼]");
+  out=out.replace(/(?:\b\d{1,3}\.){3}\d{1,3}\b/g,"[IP 位址]");
+  return out;
+}
+$("helperBtn").addEventListener("click",async()=>{
+  if(locked) return;
+  const provider=$("helperProvider").value;
+  const recent=messages.slice(-12).map(m=>(m.role==="user"?"使用者：":"助理：")+m.content).join("\n\n");
+  if(!recent.trim()){ $("helperStatus").textContent="目前沒有可整理的對話內容。"; return; }
+  const safe=anonymizeForExternal(recent);
+  const prompt="請協助解決以下問題。請清楚列出推理依據、可驗證事實與不確定處。以下內容已做基本自動匿名化，但仍請勿嘗試識別任何人：\n\n"+safe;
+  try{
+    const url=provider==="gemini"?"https://gemini.google.com/app":"https://chatgpt.com/";
+    window.open(url,"_blank","noopener,noreferrer");
+    await navigator.clipboard.writeText(prompt);
+    $("helperStatus").textContent="匿名化提示詞已複製並開啟外援網站。請檢查剪貼簿內容再貼上；完成後將答案貼回本機對話。規則式匿名化可能漏掉姓名、地址或其他敏感資訊。";
+    log("已準備匿名化外援提示詞；未自動傳送任何資料。","ok");
+  }catch(e){
+    $("helperStatus").textContent="無法自動複製。請確認網站使用 HTTPS，或允許剪貼簿權限。未有資料傳送。";
+    log("外援準備失敗："+(e?.message||String(e)),"error");
+  }
+});
+$("clearBtn").addEventListener("click",()=>{
+  if(!confirm("確定清除本機對話記錄？"))return;
+  messages=[];localStorage.removeItem(HISTORY_KEY);renderChat();log("本機對話記錄已清除。","ok");
+});
+if(hasPin()){ $("lockHint").textContent="已設定本機 PIN。按「立即鎖定」可鎖定介面。"; }
+log("本機記憶與對話載入完成。","ok");
+log("系統初始化完成。請按「搜尋相容模型」取得 Llama／Phi 清單。");
+log("外援功能僅準備匿名化提示詞，不會自動傳送資料。");
 </script>
 </body>
 </html>
