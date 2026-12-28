@@ -222,13 +222,26 @@ async function send(){
   $("prompt").value=""; messages.push({role:"user",content:prompt}); renderChat(); saveHistory();
   $("sendBtn").disabled=true;
   try{
+    // Low-memory preset for mobile Safari: keep only the latest few turns
+    // and cap the generated response to reduce KV-cache / GPU memory pressure.
+    const compactMessages=messages.slice(-6).map(m=>({
+      role:m.role,
+      content:String(m.content||"").slice(-1800)
+    }));
     const response=await engine.chat.completions.create({
-      messages:messages.slice(-24).map(m=>({role:m.role,content:m.content})),
-      temperature:0.7,max_tokens:768
+      messages:compactMessages,
+      temperature:0.5,
+      max_tokens:192
     });
     const answer=response.choices?.[0]?.message?.content??"（模型沒有回傳文字）";
     messages.push({role:"assistant",content:answer}); renderChat(); saveHistory();
-  }catch(e){log("生成失敗："+(e?.message||String(e)),"error");}
+  }catch(e){
+    const msg=e?.message||String(e);
+    log("生成失敗："+msg,"error");
+    if(/device lost|device was lost|out of memory|allocation failed|GPU/i.test(msg)){
+      log("可能是 GPU／記憶體不足。請卸載模型、關閉其他分頁並重新載入；本版本已限制回覆長度與對話上下文。","error");
+    }
+  }
   finally{$("sendBtn").disabled=!(engine&&modelLoaded);}
 }
 $("sendBtn").addEventListener("click",send);
