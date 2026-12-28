@@ -36,6 +36,7 @@ main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-i
       <select id="modelSelect" class="grow">
         <option value="">按「搜尋相容模型」載入可用清單</option>
       </select>
+      <span id="modelDate" aria-live="polite" style="white-space:nowrap;font-size:13px;opacity:.7">發布日期：—</span>
       <button id="scanBtn">搜尋相容模型</button>
       <button class="primary" id="loadBtn">載入模型</button>
       <button id="unloadBtn">卸載</button>
@@ -148,6 +149,27 @@ function checkEnvironment(){
   if(!window.indexedDB) throw new Error("此瀏覽器未提供 IndexedDB，無法快取模型。");
   if(!navigator.gpu) throw new Error("找不到 WebGPU。請使用支援 WebGPU 的新版瀏覽器；iPhone Safari 是否可用仍取決於 iOS 版本與裝置能力。");
 }
+// 各模型（原始版本）的發布日期；量化或格式轉換版沿用同一日期。順序：較特定的名稱在前。
+const RELEASE_DATES=[
+  [/^DeepSeek-R1-Distill-Llama/,"2025年1月20日"],
+  [/^Hermes-2-Pro-/,"2024年5月"],
+  [/^Hermes-2-Theta-/,"2024年6月"],
+  [/^Hermes-3-Llama-3\.1-/,"2024年8月"],
+  [/^Hermes-3-Llama-3\.2-/,"2024年12月"],
+  [/^TinyLlama-.*-v0\.4-/,"2023年11月4日"],
+  [/^TinyLlama-.*-v1\.0-/,"2023年12月"],
+  [/^Llama-2-/,"2023年7月18日"],
+  [/^Llama-3-/,"2024年4月18日"],
+  [/^Llama-3\.1-/,"2024年7月23日"],
+  [/^Llama-3\.2-/,"2024年9月25日"],
+  [/^phi-1_5-/,"2023年9月"],
+  [/^phi-2-/,"2023年12月12日"],
+  [/^Phi-3-mini-/,"2024年4月23日"],
+  [/^Phi-3\.5-/,"2024年8月20日"],
+  [/^Phi-4-mini-/,"2025年2月26日"]
+];
+const releaseDate=id=>RELEASE_DATES.find(([re])=>re.test(id))?.[1]??"未收錄";
+function showModelDate(){const id=$("modelSelect").value; $("modelDate").textContent="發布日期："+(id?releaseDate(id):"—");}
 async function scanModels(){
   try{
     checkEnvironment();
@@ -160,7 +182,7 @@ async function scanModels(){
     const select=$("modelSelect"), previous=select.value;
     select.replaceChildren();
     for(const item of supported){
-      const option=document.createElement("option"); option.value=item.model_id; option.textContent=item.model_id;
+      const option=document.createElement("option"); option.value=item.model_id; option.textContent=`${item.model_id}（${releaseDate(item.model_id)}）`;
       select.append(option);
     }
     if(supported.some(x=>x.model_id===previous)) select.value=previous;
@@ -168,6 +190,7 @@ async function scanModels(){
       const preferred=supported.find(x=>/Llama-3\.2-1B/i.test(x.model_id)) || supported.find(x=>/Llama/i.test(x.model_id)) || supported[0];
       select.value=preferred.model_id;
     }
+    showModelDate();
     log(`找到 ${supported.length} 個內建 Llama／Phi 模型。請依裝置記憶體選擇。`,"ok");
   }catch(err){log("搜尋模型失敗："+(err?.message||String(err)),"error");}
 }
@@ -206,6 +229,7 @@ async function loadModel(){
     if(/caches|Cache Storage/i.test(msg)) log("瀏覽器或 WebLLM 執行環境仍呼叫 Cache API；本程式已指定 IndexedDB 快取，請更新 Safari／瀏覽器後重試。","error");
   }finally{loading=false;$("loadBtn").disabled=false;}
 }
+$("modelSelect").addEventListener("change",showModelDate);
 $("scanBtn").addEventListener("click",scanModels);
 $("loadBtn").addEventListener("click",loadModel);
 $("unloadBtn").addEventListener("click",async()=>{
