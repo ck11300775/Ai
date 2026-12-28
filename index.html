@@ -40,8 +40,9 @@ main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-i
       <button class="primary" id="loadBtn">載入模型</button>
       <button id="unloadBtn">卸載</button>
     </div>
-    <div id="status">尚未載入模型。請先確認使用支援 WebGPU 的瀏覽器，並透過 HTTPS 或 localhost 開啟。</div>
-    <p class="hint">模型檔案首次使用時從網路下載並快取在此瀏覽器；下載後推論在本機執行，不需 API 金鑰。模型清單由 WebLLM 實際內建清單取得，只列出 Llama／Phi，不會假裝未驗證的模型可用。iPhone 若記憶體不足，可能無法載入較大的模型。</p>
+    <div id="status">尚未載入模型。請先在線上開啟網站、下載模型並完成快取；之後才能嘗試離線啟動。</div>
+    <div class="hint" id="offlineStatus">離線準備狀態：檢查中……</div>
+    <p class="hint">第一次必須保持網路：下載模型、WebLLM 執行程式及模型運算庫。完成後請重新整理一次，確認離線資源已快取，再測試斷網。模型快取與網頁快取都可能被 iOS 自動清除；離線能力並非永久保證。</p>
   </section>
 
   <section class="card" id="helperArea">
@@ -143,6 +144,25 @@ $("unlockBtn").addEventListener("click",()=>{
 });
 $("unlockInput").addEventListener("keydown",e=>{if(e.key==="Enter")$("unlockBtn").click();});
 
+// Offline support: the companion sw.js caches the app shell and CORS-enabled runtime assets.
+async function registerOfflineSupport(){
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) {
+    $('offlineStatus').textContent='離線網頁快取不可用：請使用 HTTPS，且瀏覽器需支援 Service Worker。';
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register('./sw.js');
+    await navigator.serviceWorker.ready;
+    $('offlineStatus').textContent = '離線網頁快取已啟用。請保持網路並重新整理一次，讓快取版本生效。';
+    if (reg.waiting) $('offlineStatus').textContent += ' 有待啟用的更新，請重新載入頁面。';
+  } catch (e) {
+    $('offlineStatus').textContent = '離線網頁快取註冊失敗：' + (e?.message || String(e));
+  }
+}
+registerOfflineSupport();
+window.addEventListener('online',()=>{ $('offlineStatus').textContent='目前有網路；模型可在載入時下載或讀取快取。'; });
+window.addEventListener('offline',()=>{ $('offlineStatus').textContent='目前離線；若網頁程式及模型資源已完整快取，才可載入模型。'; });
+
 function checkEnvironment(){
   if(!window.isSecureContext) throw new Error("目前不是安全環境。請透過 HTTPS 或 localhost 開啟。");
   if(!window.indexedDB) throw new Error("此瀏覽器未提供 IndexedDB，無法快取模型。");
@@ -198,6 +218,7 @@ async function loadModel(){
     engine=null;
     const msg=err?.message||String(err);
     log("模型載入失敗："+msg,"error");
+    if(!navigator.onLine) log("目前沒有網路。請先在線上完成模型、WebLLM 程式及模型運算庫下載，且確認網站離線快取已啟用。","error");
     if(/caches|Cache Storage/i.test(msg)) log("瀏覽器或 WebLLM 執行環境仍呼叫 Cache API；本程式已指定 IndexedDB 快取，請更新 Safari／瀏覽器後重試。","error");
   }finally{loading=false;$("loadBtn").disabled=false;}
 }
