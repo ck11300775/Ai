@@ -16,7 +16,7 @@ main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-i
 <body>
 <main>
   <div class="top">
-    <div><h1>Private AI</h1><div class="sub">本機模型・日期時間・計算・天氣・網路搜尋</div></div>
+    <div><h1>Private AI</h1><div class="sub">本機模型・計算・網路搜尋</div></div>
     <span class="pill" id="privacyBadge">本機模式</span>
   </div>
 
@@ -46,17 +46,17 @@ main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-i
   </section>
 
   <section class="card" id="toolsArea">
-    <h2>即時工具（免費）</h2>
-    <p class="hint">日期、時間與計算由程式直接處理；天氣使用 Open-Meteo 公開資料。網路搜尋會提供可開啟的搜尋結果頁，不會捏造新聞或搜尋結果。</p>
+    <h2>網路搜尋</h2>
     <div class="row">
-      <button id="dateBtn">現在日期／時間</button>
-      <button id="weatherBtn">台北天氣</button>
-    </div>
-    <div class="row" style="margin-top:9px">
       <input id="webQuery" class="grow" placeholder="輸入要上網搜尋的內容…">
       <button id="webSearchBtn">上網搜尋</button>
     </div>
-    <div id="toolStatus" class="hint" aria-live="polite">工具待命。天氣與搜尋需要網路連線。</div>
+    <div id="toolStatus" class="hint" aria-live="polite">搜尋需要網路連線。日期、時間及天氣仍可透過對話指令使用。</div>
+    <!-- 日期／天氣快捷按鈕僅隱藏；保留 DOM 與事件，底層功能不受影響。 -->
+    <div hidden aria-hidden="true">
+      <button id="dateBtn" type="button" tabindex="-1">現在日期／時間</button>
+      <button id="weatherBtn" type="button" tabindex="-1">台北天氣</button>
+    </div>
   </section>
 
   <section class="card" id="helperArea">
@@ -105,24 +105,23 @@ const $ = id => document.getElementById(id);
 const HISTORY_KEY = "private-ai-history-v2";
 const PIN_KEY = "private-ai-pin-v1";
 let engine = null;
-let modelLoaded = false;
-let modelState = "idle"; // idle | loading | ready | generating | unloading | error
+let engineState = "idle"; // idle | loading | ready | generating | unloading | error
+let activeModelId = null;
+let engineGenerationId = 0;
 let locked = false;
 let webllmModule = null;
 let webllmModulePromise = null;
-let operationQueue = Promise.resolve();
+let engineQueue = Promise.resolve();
 let sendBusy = false;
-let activeModelId = null;
-let lifecycleGeneration = 0;
 
-// Serialize every operation that can create, use, switch, or dispose the engine.
-function enqueueEngineOperation(task) {
-  const run = operationQueue.then(task, task);
-  operationQueue = run.catch(() => {});
-  return run;
+// 所有會建立、使用或釋放 WebLLM engine 的操作都必須通過此序列佇列。
+function enqueueEngineTask(taskFn) {
+  const task = engineQueue.then(taskFn, taskFn);
+  engineQueue = task.catch(() => {});
+  return task;
 }
-function setModelState(state, message, type="") {
-  modelState = state;
+function setEngineState(newState, statusMsg, statusType="") {
+  engineState = newState;
   const labels = {
     idle: "尚未載入模型",
     loading: "模型載入中",
@@ -131,11 +130,38 @@ function setModelState(state, message, type="") {
     unloading: "模型卸載中",
     error: "模型發生錯誤"
   };
-  if (message) log(message, type);
-  else $("status").textContent = labels[state] || state;
-  $("sendBtn").disabled = state !== "ready";
-  $("loadBtn").disabled = state === "loading" || state === "unloading";
-  $("unloadBtn").disabled = state === "idle" || state === "unloading";
+  const busy = ["loading", "generating", "unloading"].includes(newState);
+  const badgeLabels = {
+    idle: "本機模式｜未載入 (idle)",
+    loading: "本機模式｜載入中 (loading)",
+    ready: "本機模式｜就緒 (ready)",
+    generating: "本機模式｜生成中 (generating)",
+    unloading: "本機模式｜卸載中 (unloading)",
+    error: "本機模式｜錯誤 (error)"
+  };
+  $("privacyBadge").textContent = badgeLabels[newState] || "本機模式";
+  if (statusMsg) log(statusMsg, statusType);
+  else {
+    $("status").textContent = labels[newState] || newState;
+    $("status").className = statusType === "error" ? "status-bad" : statusType === "ok" ? "status-good" : "";
+  }
+  $("scanBtn").disabled = busy;
+  $("modelSelect").disabled = busy;
+  $("loadBtn").disabled = busy;
+  $("unloadBtn").disabled = busy || !engine;
+  $("sendBtn").disabled = busy || newState !== "ready" || sendBusy;
+  $("loadBtn").textContent = engine && activeModelId && $("modelSelect").value !== activeModelId ? "切換模型" : "載入模型";
+}
+async function disposeEngineSafely(targetEngine) {
+  if (!targetEngine) return;
+  try {
+    await targetEngine.unload();
+  } catch (err) {
+    const message = err?.message || String(err);
+    // 已釋放的 TVM 物件可能再次回報 disposed；將它視為清理完成，避免二次錯誤擴散。
+    if (!/already been disposed|disposed|deleted object|not initialized/i.test(message)) throw err;
+    log("引擎回報資源已釋放；略過重複卸載。", "ok");
+  }
 }
 let messages = loadHistory();
 
@@ -221,7 +247,7 @@ async function scanModels(){
     checkEnvironment();
     log("正在取得 WebLLM 內建模型清單……");
     if(!webllmModule) {
-      if(!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm").catch(err => {
+      if(!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/+esm").catch(err => {
         webllmModulePromise = null;
         throw err;
       });
@@ -247,101 +273,114 @@ async function scanModels(){
   }catch(err){log("搜尋模型失敗："+(err?.message||String(err)),"error");}
 }
 async function loadModel(){
-  const requestedModel = $("modelSelect").value;
-  if(!requestedModel){ log("請先搜尋並選擇模型。","error"); return; }
+  const targetModel = $("modelSelect").value;
+  if (!targetModel) { log("請先搜尋並選擇模型。", "error"); return; }
+  if (["loading", "generating", "unloading"].includes(engineState)) {
+    log("目前模型操作尚未完成，請稍候再載入或切換。", "error");
+    return;
+  }
+  // 立即鎖定 UI，避免連續點擊排入多個載入工作。
+  setEngineState("loading", `準備載入模型：${targetModel}`);
+  const requestedGeneration = ++engineGenerationId;
   try {
-    await enqueueEngineOperation(async () => {
-      if (modelState === "generating") throw new Error("目前正在生成，請等待完成後再切換模型。");
-      if (engine && modelLoaded && activeModelId === requestedModel) {
-        setModelState("ready", "目前選擇的模型已載入。","ok");
+    await enqueueEngineTask(async () => {
+      if (requestedGeneration !== engineGenerationId) throw new Error("此載入工作已被更新的模型操作取代。");
+      checkEnvironment();
+      if (engine && activeModelId === targetModel) {
+        setEngineState("ready", `目前模型已載入：${targetModel}`, "ok");
         return;
       }
-      checkEnvironment();
-      setModelState("loading", `準備載入模型：${requestedModel}`);
-      const generation = ++lifecycleGeneration;
-
-      // Dispose the previous engine only inside the serialized queue.
       if (engine) {
-        const oldEngine = engine;
+        const previous = engine;
         engine = null;
-        modelLoaded = false;
         activeModelId = null;
-        try { await oldEngine.unload(); }
-        catch (e) {
-          log("舊模型卸載失敗；為避免兩個 GPU 引擎重疊，已中止新模型載入："+(e?.message||String(e)),"error");
-          throw e;
-        }
+        setEngineState("unloading", "正在釋放舊模型，準備切換……");
+        await disposeEngineSafely(previous);
       }
-
-      if(!webllmModule) {
-        if(!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm").catch(err => {
-        webllmModulePromise = null;
-        throw err;
-      });
+      if (!webllmModule) {
+        if (!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/+esm").catch(err => {
+          webllmModulePromise = null;
+          throw err;
+        });
         webllmModule = await webllmModulePromise;
       }
-      const baseConfig=webllmModule?.prebuiltAppConfig;
-      if(!baseConfig || !Array.isArray(baseConfig.model_list)) throw new Error("WebLLM 內建模型清單不存在；請確認套件或 CDN 載入狀態。");
-      const modelRecord=baseConfig.model_list.find(item=>item?.model_id===requestedModel);
-      if(!modelRecord || !/llama|phi/i.test(modelRecord.model_id)) throw new Error("所選模型不在 WebLLM 內建 Llama／Phi 清單中。");
-
-      const appConfig={...baseConfig,cacheBackend:"indexeddb"};
-      const candidate = new webllmModule.MLCEngine({
-        appConfig,
-        initProgressCallback:(p)=>{
-          if (generation !== lifecycleGeneration) return;
-          const progressText=p?.text||"模型初始化中";
-          $("status").textContent=progressText+(p?.progress!==undefined?` (${Math.round(p.progress*100)}%)`:"");
-        }
-      });
-
+      const baseConfig = webllmModule?.prebuiltAppConfig;
+      if (!baseConfig || !Array.isArray(baseConfig.model_list)) throw new Error("WebLLM 內建模型清單不存在；請確認 CDN 載入狀態。");
+      const modelRecord = baseConfig.model_list.find(item => item?.model_id === targetModel);
+      if (!modelRecord || !/llama|phi/i.test(modelRecord.model_id)) throw new Error("所選模型不在 WebLLM 內建 Llama／Phi 清單中。");
+      const appConfig = { ...baseConfig, cacheBackend: "indexeddb" };
+      let candidate = null;
       try {
-        await candidate.reload(requestedModel);
-        if (generation !== lifecycleGeneration) {
-          await candidate.unload();
-          throw new Error("模型載入工作已過期，已取消採用舊引擎。");
-        }
+        candidate = new webllmModule.MLCEngine({
+          appConfig,
+          initProgressCallback: p => {
+            if (requestedGeneration !== engineGenerationId) return;
+            const progressText = p?.text || "模型初始化中";
+            $("status").textContent = progressText + (p?.progress !== undefined ? ` (${Math.round(p.progress * 100)}%)` : "");
+          }
+        });
+        await candidate.reload(targetModel);
+        if (requestedGeneration !== engineGenerationId) throw new Error("載入工作已過期，拒絕採用舊引擎。");
         engine = candidate;
-        activeModelId = requestedModel;
-        modelLoaded = true;
-        setModelState("ready", `模型已完成載入：${requestedModel}`,"ok");
+        activeModelId = targetModel;
+        candidate = null; // ownership transferred to global engine
+        setEngineState("ready", `模型已完成載入：${targetModel}`, "ok");
       } catch (err) {
-        // Only clean up this local candidate; never touch a different global engine.
-        try { await candidate.unload(); } catch (_) {}
+        if (candidate) await disposeEngineSafely(candidate);
         throw err;
       }
     });
-  } catch(err) {
-    modelLoaded = Boolean(engine && activeModelId);
-    setModelState("error", "模型載入／切換失敗："+(err?.message||String(err)),"error");
-    if(/caches|Cache Storage/i.test(err?.message||"")) {
-      log("WebLLM 快取操作失敗。請確認瀏覽器支援 IndexedDB，並檢查儲存空間。","error");
+  } catch (err) {
+    if (requestedGeneration === engineGenerationId) {
+      engine = null;
+      activeModelId = null;
+      setEngineState("error", "模型載入／切換失敗：" + (err?.message || String(err)), "error");
     }
   }
 }
-$("modelSelect").addEventListener("change",showModelDate);
-$("scanBtn").addEventListener("click",scanModels);
-$("loadBtn").addEventListener("click",loadModel);
-$("unloadBtn").addEventListener("click",async()=>{
+async function unloadModel(){
+  if (engineState === "generating") {
+    log("目前正在生成，禁止卸載模型；請等待回答完成。", "error");
+    return;
+  }
+  if (["loading", "unloading"].includes(engineState)) {
+    log("模型正在載入或卸載，請稍候。", "error");
+    return;
+  }
+  const operationId = ++engineGenerationId;
+  setEngineState("unloading", "正在安全卸載模型……");
   try {
-    await enqueueEngineOperation(async()=>{
-      if (!engine) {
-        modelLoaded=false; activeModelId=null;
-        setModelState("idle","目前沒有已載入的模型。");
-        return;
-      }
-      setModelState("unloading","正在安全卸載模型……");
-      const oldEngine=engine;
-      // Keep the engine reference private to this queue operation until unload resolves.
-      await oldEngine.unload();
-      if (engine === oldEngine) engine=null;
-      modelLoaded=false; activeModelId=null;
-      setModelState("idle","模型已安全卸載。日期、計算、天氣及搜尋工具仍可使用。","ok");
+    await enqueueEngineTask(async () => {
+      if (operationId !== engineGenerationId) return;
+      const previous = engine;
+      engine = null;
+      activeModelId = null;
+      await disposeEngineSafely(previous);
+      setEngineState("idle", "模型已卸載。內建日期、時間、計算、天氣與搜尋功能仍可使用。", "ok");
     });
-  } catch(e) {
-    // A failed unload makes the instance unsafe to reuse.
-    engine=null; modelLoaded=false; activeModelId=null;
-    setModelState("error","模型卸載失敗，已禁止重用該引擎："+(e?.message||String(e)),"error");
+  } catch (err) {
+    engine = null;
+    activeModelId = null;
+    setEngineState("error", "模型卸載失敗，已禁止重用舊引擎：" + (err?.message || String(err)), "error");
+  }
+}
+$("modelSelect").addEventListener("change", () => {
+  showModelDate();
+  $("loadBtn").textContent = engine && activeModelId && $("modelSelect").value !== activeModelId ? "切換模型" : "載入模型";
+});
+$("scanBtn").addEventListener("click", scanModels);
+$("loadBtn").addEventListener("click", loadModel);
+$("unloadBtn").addEventListener("click", unloadModel);
+window.addEventListener("pagehide", () => {
+  // pagehide 不等待非同步工作；只排入佇列，且絕不打斷正在生成的請求。
+  if (engine && engineState === "ready") {
+    const previous = engine;
+    engine = null;
+    activeModelId = null;
+    void enqueueEngineTask(async () => {
+      await disposeEngineSafely(previous);
+      setEngineState("idle", "頁面離開，已排程安全釋放模型。");
+    }).catch(err => log("頁面離開時釋放模型失敗：" + (err?.message || String(err)), "error"));
   }
 });
 function getTaiwanDateTime(){
@@ -350,29 +389,54 @@ function getTaiwanDateTime(){
   return {date:fmt({year:"numeric",month:"long",day:"numeric",weekday:"long"}),time:fmt({hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}),iso:now.toISOString()};
 }
 function safeCalculate(input){
-  let src=String(input).replace(/[，,]/g,"").replace(/[×✕]/g,"*").replace(/[÷／]/g,"/").replace(/−/g,"-").replace(/等於多少|是多少|計算|請計算|答案是\??/g,"").trim();
-  if(!src || !/[+*/()%-]/.test(src) || !/^[\d\s.+*/()%-]+$/.test(src)) return null;
-  const tokens=src.match(/\d+(?:\.\d+)?|[()+*/%-]/g);
-  if(!tokens || tokens.join("")!==src.replace(/\s+/g,"")) return null;
-  let i=0;
-  function expr(){let v=term();while(tokens[i]==="+"||tokens[i]==="-"){const op=tokens[i++],r=term();v=op==="+"?v+r:v-r;}return v;}
-  function term(){let v=factor();while(["*","/","%"].includes(tokens[i])){const op=tokens[i++],r=factor();if((op==="/"||op==="%")&&r===0)throw Error("不能除以零");v=op==="*"?v*r:op==="/"?v/r:v%r;}return v;}
-  function factor(){if(tokens[i]==="+"){i++;return factor();}if(tokens[i]==="-"){i++;return -factor();}if(tokens[i]==="("){i++;const v=expr();if(tokens[i++]!==")")throw Error("括號不完整");return v;}const t=tokens[i++];if(!t||!/^\d+(?:\.\d+)?$/.test(t))throw Error("算式格式不正確");return Number(t);}
-  const value=expr();if(i!==tokens.length||!Number.isFinite(value))throw Error("算式格式不正確或結果超出安全範圍");
-  if(Math.abs(value)>Number.MAX_SAFE_INTEGER) return {value,warning:"結果超出 JavaScript 安全整數範圍，請使用大數計算工具複核。"};
+  let src = String(input)
+    .replace(/[，,]/g, "")
+    .replace(/[×✕]/g, "*").replace(/[÷／]/g, "/").replace(/−/g, "-")
+    .replace(/(-?\d+(?:\.\d+)?)\s*的平方根/g, "sqrt($1)")
+    .replace(/(-?\d+(?:\.\d+)?)\s*的立方根/g, "cbrt($1)")
+    .replace(/的平方(?!根)/g, "^2")
+    .replace(/的立方(?!根)/g, "^3")
+    .replace(/∛\s*(-?\d+(?:\.\d+)?)/g, "cbrt($1)")
+    .replace(/√\s*(-?\d+(?:\.\d+)?)/g, "sqrt($1)")
+    .replace(/等於多少|是多少|計算|請計算|答案是\??/g, "")
+    .trim();
+  if (!src) return null;
+  if (!/[+*/()%^-]|\b(?:sqrt|cbrt)\s*\(/.test(src) && !/^\s*-?\d+(?:\.\d+)?\s*$/.test(src)) return null;
+  if (!/^(?:[\d\s.+*/()%^\-]|sqrt|cbrt)+$/i.test(src)) return null;
+  const tokens = src.match(/\d+(?:\.\d+)?|sqrt|cbrt|[()+*/%^\-]/g);
+  if (!tokens || tokens.join("") !== src.replace(/\s+/g, "")) return null;
+  let i = 0;
+  function expression(){ let v=term(); while(tokens[i] === "+" || tokens[i] === "-"){const op=tokens[i++], r=term(); v=op === "+" ? v+r : v-r;} return v; }
+  function term(){ let v=unary(); while(["*","/","%"].includes(tokens[i])){const op=tokens[i++],r=unary(); if((op==="/"||op==="%")&&r===0) throw Error("不能除以零"); v=op==="*"?v*r:op==="/"?v/r:v%r;} return v; }
+  function unary(){ if(tokens[i]==="+"){i++;return unary();} if(tokens[i]==="-"){i++;return -unary();} return power(); }
+  function power(){ let v=primary(); if(tokens[i]==="^"){i++; const exponent=unary(); v=Math.pow(v,exponent);} return v; }
+  function primary(){
+    if(tokens[i]==="("){i++;const v=expression();if(tokens[i++]!==")")throw Error("括號不完整");return v;}
+    if(tokens[i]==="sqrt"||tokens[i]==="cbrt"){
+      const fn=tokens[i++]; if(tokens[i++]!=="(") throw Error(fn+" 函數缺少左括號");
+      const n=expression(); if(tokens[i++]!==")") throw Error(fn+" 函數缺少右括號");
+      if(fn==="sqrt"&&n<0) throw Error("負數不能計算實數平方根");
+      return fn==="sqrt"?Math.sqrt(n):Math.cbrt(n);
+    }
+    const t=tokens[i++]; if(!t||!/^\d+(?:\.\d+)?$/.test(t)) throw Error("算式格式不正確"); return Number(t);
+  }
+  const value=expression();
+  if(i!==tokens.length||!Number.isFinite(value)) throw Error("算式格式不正確或結果超出有效範圍");
+  if(Math.abs(value)>Number.MAX_SAFE_INTEGER) return {value,warning:"結果超出 JavaScript 安全整數範圍，請複核。"};
   return {value};
 }
 function extractMath(prompt){
-  const raw=String(prompt).trim();
-  let m=raw.match(/(-?\d+(?:\.\d+)?)\s*的平方/);
-  if(m) return {value:Number(m[1])**2};
-  m=raw.match(/(-?\d+(?:\.\d+)?)\s*的立方根/);
-  if(m) return {value:Math.cbrt(Number(m[1]))};
-  m=raw.match(/(-?\d+(?:\.\d+)?)\s*的立方/);
-  if(m) return {value:Number(m[1])**3};
-  let expression=raw.replace(/等於多少\??|是多少\??|計算一下|請計算|幫我算|等於\??/g,"").trim();
-  expression=expression.replace(/^[^\d(+-]*/,"").replace(/[^\d)]+$/g,"").trim();
-  return safeCalculate(expression);
+  let expression=String(prompt).trim()
+    .replace(/等於多少\??|是多少\??|計算一下|請計算|幫我算|等於\??/g, "")
+    .replace(/^.*?(?=[-+]?\d|√|∛)/, "")
+    .replace(/[=＝].*$/, "")
+    .replace(/[？?。！!]+$/g, "")
+    .trim();
+  if (!expression) return null;
+  if (/的平方根|的立方根|的平方|的立方|[√∛^]/.test(expression) || /[+*/÷×()%]/.test(expression) || /^-?\d+(?:\.\d+)?$/.test(expression)) {
+    return safeCalculate(expression);
+  }
+  return null;
 }
 function addAssistant(content){messages.push({role:"assistant",content});renderChat();saveHistory();}
 async function getWeather(city="台北"){
@@ -402,7 +466,12 @@ async function handleBuiltin(prompt){
     window.open(url,"_blank","noopener,noreferrer");
     return `已整理搜尋詞：${query}\n搜尋引擎：Google\n開啟搜尋結果：${url}\n注意：本版本以搜尋引擎結果頁供你查看，並未讀取或驗證每篇新聞內容；請開啟結果核對媒體、日期及原文，不會將未取得的結果編造成新聞。`;
   }
-  const math=extractMath(q);if(math){const result=math.value;return `程式計算結果：${Number.isInteger(result)?result.toLocaleString("en-US"):result.toLocaleString("en-US",{maximumFractionDigits:10})}${math.warning?"\n注意："+math.warning:""}\n計算方式：由內建算式解析器依括號及乘除優先順序計算。`;}
+  try {
+    const math=extractMath(q);
+    if(math){const result=math.value;return `程式計算結果：${Number.isInteger(result)?result.toLocaleString("en-US"):result.toLocaleString("en-US",{maximumFractionDigits:10})}${math.warning?"\n注意："+math.warning:""}\n計算方式：由內建算式解析器依括號、次方及乘除優先順序計算。`;}
+  } catch (mathErr) {
+    return "計算錯誤：" + (mathErr?.message || String(mathErr));
+  }
   return null;
 }
 $("dateBtn").addEventListener("click",()=>{const t=getTaiwanDateTime();const answer=`台灣目前日期：${t.date}\n台灣目前時間：${t.time}\n時區：Asia/Taipei（UTC+8）`;messages.push({role:"user",content:"現在日期和時間是？"});addAssistant(answer);$("toolStatus").textContent="日期與時間由裝置系統直接取得。";});
@@ -411,73 +480,65 @@ $("webSearchBtn").addEventListener("click",()=>{const q=$("webQuery").value.trim
 $("webQuery").addEventListener("keydown",e=>{if(e.key==="Enter")$("webSearchBtn").click();});
 
 async function send(){
-  const prompt=$("prompt").value.trim();
-  if(!prompt || sendBusy || locked) return;
+  const prompt = $("prompt").value.trim();
+  if (!prompt || sendBusy || locked || engineState === "generating") return;
   sendBusy = true;
   $("sendBtn").disabled = true;
   try {
-    // Built-in tools are independent of WebLLM and never access or dispose its engine.
-    const builtIn=await handleBuiltin(prompt);
-    if(builtIn!==null){
-      $("prompt").value="";
-      messages.push({role:"user",content:prompt});
-      addAssistant(builtIn); saveHistory();
+    // 日期、數學、天氣及搜尋先獨立處理，不觸碰模型引擎。
+    const builtIn = await handleBuiltin(prompt);
+    if (builtIn !== null) {
+      $("prompt").value = "";
+      messages.push({role:"user", content:prompt});
+      addAssistant(builtIn);
       return;
     }
-
-    $("prompt").value="";
-    messages.push({role:"user",content:prompt});
+    if (engineState !== "ready" || !engine) {
+      log("本機模型尚未就緒。請先載入模型；內建日期、計算、天氣與搜尋可獨立使用。", "error");
+      return;
+    }
+    $("prompt").value = "";
+    messages.push({role:"user", content:prompt});
     renderChat(); saveHistory();
-
-    await enqueueEngineOperation(async()=>{
-      if(!engine || !modelLoaded || modelState !== "ready") {
-        throw new Error("本機模型尚未就緒。請先完成模型載入；生成期間不會使用未就緒的引擎。");
-      }
-      const engineForThisRequest = engine;
-      const modelForThisRequest = activeModelId;
-      setModelState("generating", `正在使用 ${modelForThisRequest} 生成……`);
+    await enqueueEngineTask(async () => {
+      if (engineState !== "ready" || !engine) throw new Error("模型狀態已改變，請重新確認模型是否就緒。");
+      const activeInstance = engine;
+      const requestGeneration = engineGenerationId;
+      setEngineState("generating", `正在使用 ${activeModelId} 生成……`);
       try {
-        const t=getTaiwanDateTime();
-        const compactMessages=[{role:"system",content:`目前台灣日期時間由裝置取得：${t.date} ${t.time}（Asia/Taipei，UTC+8）。若問題涉及現在日期或時間，使用這個值；不要猜測。數學問題應避免心算，若無法可靠計算要坦白說明。外部即時資料未經工具查證時，不得聲稱已搜尋。`},...messages.slice(-6).map(m=>({
-          role:m.role,
-          content:String(m.content||"").slice(-1800)
-        }))];
-        const response=await engineForThisRequest.chat.completions.create({
-          messages:compactMessages,
-          temperature:0.5,
-          max_tokens:192,
-          stream:false
-        });
-        if (engine !== engineForThisRequest) throw new Error("生成期間引擎參照意外改變；已丟棄本次結果。");
-        const answer=response.choices?.[0]?.message?.content??"（模型沒有回傳文字）";
+        const t = getTaiwanDateTime();
+        const compactMessages = [{role:"system",content:`目前台灣日期時間由裝置取得：${t.date} ${t.time}（Asia/Taipei，UTC+8）。若問題涉及現在日期或時間，使用這個值；不要猜測。數學問題應避免心算，若無法可靠計算要坦白說明。外部即時資料未經工具查證時，不得聲稱已搜尋。`}, ...messages.slice(-6).map(m=>({role:m.role,content:String(m.content||"").slice(-1800)}))];
+        const response = await activeInstance.chat.completions.create({messages:compactMessages,temperature:0.5,max_tokens:192,stream:false});
+        if (engine !== activeInstance || requestGeneration !== engineGenerationId) throw new Error("生成期間引擎世代已改變；已丟棄過期結果。");
+        const answer = response.choices?.[0]?.message?.content ?? "（模型沒有回傳文字）";
         messages.push({role:"assistant",content:answer}); renderChat(); saveHistory();
-        setModelState("ready", "回答完成。","ok");
-      } catch(e) {
-        const msg=e?.message||String(e);
-        log("生成失敗："+msg,"error");
-        if(/model not loaded|not loaded before|disposed/i.test(msg)) {
-          log("引擎狀態與 WebLLM 回應不一致；已停止重用該引擎，請安全重新載入模型。","error");
-          const failedEngine=engine;
-          engine=null; modelLoaded=false; activeModelId=null;
-          if(failedEngine) { try { await failedEngine.unload(); } catch(_) {} }
-          setModelState("error","模型引擎已失效，請重新載入模型。","error");
+        setEngineState("ready", "回答完成。", "ok");
+      } catch (err) {
+        const msg = err?.message || String(err);
+        log("生成失敗：" + msg, "error");
+        const invalidEngine = /Object has already been disposed|Model not loaded before trying to complete|device\s*lost|device was lost|Cannot pass deleted object|out of memory|allocation failed/i.test(msg);
+        if (invalidEngine) {
+          // 該實例已由 WebLLM 回報失效；不再對 disposed instance 重複呼叫 unload。
+          if (engine === activeInstance) engine = null;
+          if (activeModelId) activeModelId = null;
+          ++engineGenerationId;
+          try { await disposeEngineSafely(activeInstance); }
+          catch (disposeErr) { log("舊引擎清理提示：" + (disposeErr?.message || String(disposeErr)), "error"); }
+          setEngineState("error", "引擎資源已失效或未載入，已清理舊引擎。請點擊『載入模型』重新初始化。原始錯誤：" + msg, "error");
         } else {
-          setModelState("ready","本次生成失敗；模型仍保留，可檢查錯誤後重試："+msg,"error");
-          if(/device lost|device was lost|out of memory|allocation failed|GPU/i.test(msg)) {
-            log("可能是 GPU／記憶體不足。請卸載模型、關閉其他分頁，並考慮選擇較小模型。","error");
-          }
+          setEngineState("ready", "本次生成失敗，模型仍保留，可重新嘗試：" + msg, "error");
         }
       }
     });
-  } catch(e) {
-    log("無法執行："+(e?.message||String(e)),"error");
+  } catch (err) {
+    log("無法執行：" + (err?.message || String(err)), "error");
   } finally {
-    sendBusy=false;
-    $("sendBtn").disabled = !(modelState === "ready");
+    sendBusy = false;
+    $("sendBtn").disabled = engineState !== "ready";
   }
 }
-$("sendBtn").addEventListener("click",send);
-$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send();}});
+$("sendBtn").addEventListener("click", send);
+$("prompt").addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){e.preventDefault();send();} });
 function anonymizeForExternal(text){
   let out=String(text||"");
   out=out.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[電子郵件]");
@@ -509,7 +570,7 @@ $("clearBtn").addEventListener("click",()=>{
   messages=[];localStorage.removeItem(HISTORY_KEY);renderChat();log("本機對話記錄已清除。","ok");
 });
 if(hasPin()){ $("lockHint").textContent="已設定本機 PIN。按「立即鎖定」可鎖定介面。"; }
-setModelState("idle","本機記憶與對話載入完成。","ok");
+setEngineState("idle","本機記憶與對話載入完成。","ok");
 log("系統初始化完成。請按「搜尋相容模型」取得 Llama／Phi 清單。");
 log("外援功能僅準備匿名化提示詞，不會自動傳送資料。");
 </script>
