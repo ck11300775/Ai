@@ -51,7 +51,7 @@ main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-i
       <input id="webQuery" class="grow" placeholder="輸入要上網搜尋的內容…">
       <button id="webSearchBtn">上網搜尋</button>
     </div>
-    <div id="toolStatus" class="hint" aria-live="polite">搜尋需要網路連線。日期、時間及天氣仍可透過對話指令使用。</div>
+    <div id="toolStatus" class="hint" aria-live="polite">搜尋需要網路連線。日期加減、日期、時間及天氣可由本機工具處理。</div>
     <!-- 日期／天氣快捷按鈕僅隱藏；保留 DOM 與事件，底層功能不受影響。 -->
     <div hidden aria-hidden="true">
       <button id="dateBtn" type="button" tabindex="-1">現在日期／時間</button>
@@ -113,6 +113,7 @@ let webllmModule = null;
 let webllmModulePromise = null;
 let engineQueue = Promise.resolve();
 let sendBusy = false;
+const disposedEngines = new WeakSet();
 
 // 所有會建立、使用或釋放 WebLLM engine 的操作都必須通過此序列佇列。
 function enqueueEngineTask(taskFn) {
@@ -153,7 +154,8 @@ function setEngineState(newState, statusMsg, statusType="") {
   $("loadBtn").textContent = engine && activeModelId && $("modelSelect").value !== activeModelId ? "切換模型" : "載入模型";
 }
 async function disposeEngineSafely(targetEngine) {
-  if (!targetEngine) return;
+  if (!targetEngine || disposedEngines.has(targetEngine)) return;
+  disposedEngines.add(targetEngine);
   try {
     await targetEngine.unload();
   } catch (err) {
@@ -219,7 +221,15 @@ $("unlockInput").addEventListener("keydown",e=>{if(e.key==="Enter")$("unlockBtn"
 function checkEnvironment(){
   if(!window.isSecureContext) throw new Error("目前不是安全環境。請透過 HTTPS 或 localhost 開啟。");
   if(!window.indexedDB) throw new Error("此瀏覽器未提供 IndexedDB，無法快取模型。");
-  if(!navigator.gpu) throw new Error("找不到 WebGPU。請使用支援 WebGPU 的新版瀏覽器；iPhone Safari 是否可用仍取決於 iOS 版本與裝置能力。");
+  if(!navigator.gpu) throw new Error("找不到 WebGPU API。請確認瀏覽器與 iOS 版本支援 WebGPU。");
+}
+async function checkWebGPUAdapter(){
+  checkEnvironment();
+  let adapter;
+  try { adapter = await navigator.gpu.requestAdapter(); }
+  catch(err) { throw new Error("瀏覽器無法取得 WebGPU Adapter：" + (err?.message || String(err))); }
+  if(!adapter) throw new Error("瀏覽器有 WebGPU API，但目前無法取得相容 GPU Adapter。請關閉其他高耗能分頁、重新開啟瀏覽器，或確認裝置支援。");
+  return adapter;
 }
 // 各模型（原始版本）的發布日期；量化或格式轉換版沿用同一日期。順序：較特定的名稱在前。
 const RELEASE_DATES=[
@@ -244,7 +254,7 @@ const releaseDate=id=>RELEASE_DATES.find(([re])=>re.test(id))?.[1]??"未收錄";
 function showModelDate(){const id=$("modelSelect").value; $("modelDate").textContent="發布日期："+(id?releaseDate(id):"—");}
 async function scanModels(){
   try{
-    checkEnvironment();
+    await checkWebGPUAdapter();
     log("正在取得 WebLLM 內建模型清單……");
     if(!webllmModule) {
       if(!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/+esm").catch(err => {
@@ -285,7 +295,7 @@ async function loadModel(){
   try {
     await enqueueEngineTask(async () => {
       if (requestedGeneration !== engineGenerationId) throw new Error("此載入工作已被更新的模型操作取代。");
-      checkEnvironment();
+      await checkWebGPUAdapter();
       if (engine && activeModelId === targetModel) {
         setEngineState("ready", `目前模型已載入：${targetModel}`, "ok");
         return;
@@ -371,16 +381,15 @@ $("modelSelect").addEventListener("change", () => {
 $("scanBtn").addEventListener("click", scanModels);
 $("loadBtn").addEventListener("click", loadModel);
 $("unloadBtn").addEventListener("click", unloadModel);
-window.addEventListener("pagehide", () => {
-  // pagehide 不等待非同步工作；只排入佇列，且絕不打斷正在生成的請求。
-  if (engine && engineState === "ready") {
-    const previous = engine;
-    engine = null;
-    activeModelId = null;
-    void enqueueEngineTask(async () => {
-      await disposeEngineSafely(previous);
-      setEngineState("idle", "頁面離開，已排程安全釋放模型。");
-    }).catch(err => log("頁面離開時釋放模型失敗：" + (err?.message || String(err)), "error"));
+// 不在 pagehide 自動卸載模型：iOS Safari 可能只是暫停／快取頁面，
+// pagehide 時非同步 unload 可能與 BFCache、背景恢復及生成請求競爭。
+// 使用者可透過「卸載」按鈕明確釋放資源；若 GPU 遺失，生成錯誤處理會將引擎標記失效。
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) log("頁面由瀏覽器快取恢復。若模型無法生成，請使用「卸載」後重新載入。", "ok");
+});
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible" && engineState==="ready" && engine){
+    log("頁面已回到前景；保留現有模型，不自動卸載。若 GPU 資源已被系統回收，下一次生成會回報錯誤並要求重新載入。","ok");
   }
 });
 function getTaiwanDateTime(){
@@ -426,17 +435,19 @@ function safeCalculate(input){
   return {value};
 }
 function extractMath(prompt){
-  let expression=String(prompt).trim()
-    .replace(/等於多少\??|是多少\??|計算一下|請計算|幫我算|等於\??/g, "")
-    .replace(/^.*?(?=[-+]?\d|√|∛)/, "")
-    .replace(/[=＝].*$/, "")
-    .replace(/[？?。！!]+$/g, "")
+  let expression=String(prompt).trim();
+  // 只移除明確的計算指令；絕不從任意句子中擷取第一個數字。
+  expression=expression
+    .replace(/^(?:請)?(?:幫我)?(?:計算一下|計算|算一下|算)\s*[:：]?\s*/,'')
+    .replace(/\s*(?:等於多少[?？]?|是多少[?？]?|的答案是[?？]?|請只回答數字)\s*$/,'')
+    .replace(/[？?。！!]+$/g,'')
     .trim();
-  if (!expression) return null;
-  if (/的平方根|的立方根|的平方|的立方|[√∛^]/.test(expression) || /[+*/÷×()%]/.test(expression) || /^-?\d+(?:\.\d+)?$/.test(expression)) {
-    return safeCalculate(expression);
-  }
-  return null;
+  if(!expression) return null;
+  // 含有英文字母或未支援的中文敘述時，交給語言模型，不得誤攔截。
+  if(/[A-Za-z一-鿿]/.test(expression)) return null;
+  if(!/^[\d\s.+*/()%^\-×✕÷／−,]+$/.test(expression)) return null;
+  if(!/[+*/()%^×✕÷／−]/.test(expression) && !/^\s*-?\d+(?:\.\d+)?\s*$/.test(expression)) return null;
+  return safeCalculate(expression);
 }
 function addAssistant(content){messages.push({role:"assistant",content});renderChat();saveHistory();}
 async function getWeather(city="台北"){
@@ -451,8 +462,56 @@ async function getWeather(city="台北"){
   const c=d.current,day=d.daily;const date=day.time?.[0]||getTaiwanDateTime().date;
   return `【${loc.name}天氣｜${date}】\n目前：${names[c.weather_code]||"天氣代碼 "+c.weather_code}，${c.temperature_2m}°C（體感 ${c.apparent_temperature}°C）\n濕度：${c.relative_humidity_2m}%｜風速：${c.wind_speed_10m} km/h｜目前降水：${c.precipitation} mm\n今日最高：${day.temperature_2m_max?.[0]}°C｜最低：${day.temperature_2m_min?.[0]}°C｜最高降雨機率：${day.precipitation_probability_max?.[0]??"未提供"}%\n資料來源：Open-Meteo（${url}）`;
 }
+function taiwanDateParts(date=new Date()){
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date);
+  const get=k=>Number(parts.find(x=>x.type===k)?.value);
+  return {year:get("year"),month:get("month"),day:get("day")};
+}
+function makeDateUTC(year,month,day,offset=0){
+  const d=new Date(Date.UTC(year,month-1,day+offset));
+  return {year:d.getUTCFullYear(),month:d.getUTCMonth()+1,day:d.getUTCDate()};
+}
+function formatDateParts(p, includeYear=true){
+  return includeYear?`${p.year}年${p.month}月${p.day}日`:`${p.month}月${p.day}日`;
+}
+function handleDateMath(prompt){
+  const q=String(prompt).trim();
+  let m;
+  // 明確日期 + N 天／隔天／下一天；使用 UTC 日曆運算避免時區與夏令時間偏移。
+  const explicit=[];
+  const re=/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(?:(?:的\s*)?(?:隔天|下一天|明天|後一天|後一日)|[＋+]\s*(\d+)\s*天)/g;
+  while((m=re.exec(q))!==null){
+    const base={year:Number(m[1]),month:Number(m[2]),day:Number(m[3])};
+    const n=m[4]===undefined?1:Number(m[4]);
+    const normalized=makeDateUTC(base.year,base.month,base.day,0);
+    const valid=base.month>=1&&base.month<=12&&base.day>=1&&base.day<=31&&
+      normalized.year===base.year&&normalized.month===base.month&&normalized.day===base.day&&n<=36500;
+    if(valid) explicit.push(formatDateParts(makeDateUTC(base.year,base.month,base.day,n),true));
+  }
+  if(explicit.length) return explicit.join("\n");
+
+  const today=taiwanDateParts();
+  // 「28號的明天」：依台灣目前月份處理；月底可正確跨月。
+  m=q.match(/(\d{1,2})\s*號\s*的\s*(?:明天|隔天|下一天)/);
+  if(m){
+    const p=makeDateUTC(today.year,today.month,Number(m[1]),1);
+    return formatDateParts(p,false);
+  }
+  // 直接處理相對日期與簡單前後一日運算。
+  const rel=[];
+  if(/昨天的下一日|昨天的隔天|明天的前一天|明天的前一日/.test(q)) rel.push(today);
+  else {
+    if(/昨天/.test(q)) rel.push(makeDateUTC(today.year,today.month,today.day,-1));
+    if(/明天|隔天|下一天/.test(q)) rel.push(makeDateUTC(today.year,today.month,today.day,1));
+    if(/今天|今日/.test(q)) rel.push(today);
+  }
+  if(rel.length) return rel.map(p=>formatDateParts(p,false)).join("\n");
+  return null;
+}
 async function handleBuiltin(prompt){
   const q=prompt.trim();
+  const dateMath=handleDateMath(q);
+  if(dateMath!==null) return dateMath;
   if(/^(現在)?(日期|時間|日期和時間|日期與時間|台灣時間|幾點|今天星期幾)/i.test(q)||/(現在幾點|現在日期|今天日期|今天星期幾|目前時間)/.test(q)){
     const t=getTaiwanDateTime();return `台灣目前日期：${t.date}\n台灣目前時間：${t.time}\n時區：Asia/Taipei（UTC+8）\n（由本機裝置系統時間取得）`;
   }
@@ -507,7 +566,7 @@ async function send(){
       setEngineState("generating", `正在使用 ${activeModelId} 生成……`);
       try {
         const t = getTaiwanDateTime();
-        const compactMessages = [{role:"system",content:`目前台灣日期時間由裝置取得：${t.date} ${t.time}（Asia/Taipei，UTC+8）。若問題涉及現在日期或時間，使用這個值；不要猜測。數學問題應避免心算，若無法可靠計算要坦白說明。外部即時資料未經工具查證時，不得聲稱已搜尋。`}, ...messages.slice(-6).map(m=>({role:m.role,content:String(m.content||"").slice(-1800)}))];
+        const compactMessages = [{role:"system",content:`目前台灣日期時間由裝置取得：${t.date} ${t.time}（Asia/Taipei，UTC+8）。若問題涉及現在日期或時間，使用這個值；不要猜測。日期加減應由程式日期工具處理；若未提供工具結果，不要自行推測。數學問題應避免心算，若無法可靠計算要坦白說明。外部即時資料未經工具查證時，不得聲稱已搜尋。`}, ...messages.slice(-8).map(m=>({role:m.role,content:String(m.content||"").slice(-1200)}))];
         const response = await activeInstance.chat.completions.create({messages:compactMessages,temperature:0.5,max_tokens:192,stream:false});
         if (engine !== activeInstance || requestGeneration !== engineGenerationId) throw new Error("生成期間引擎世代已改變；已丟棄過期結果。");
         const answer = response.choices?.[0]?.message?.content ?? "（模型沒有回傳文字）";
@@ -522,9 +581,15 @@ async function send(){
           if (engine === activeInstance) engine = null;
           if (activeModelId) activeModelId = null;
           ++engineGenerationId;
-          try { await disposeEngineSafely(activeInstance); }
-          catch (disposeErr) { log("舊引擎清理提示：" + (disposeErr?.message || String(disposeErr)), "error"); }
-          setEngineState("error", "引擎資源已失效或未載入，已清理舊引擎。請點擊『載入模型』重新初始化。原始錯誤：" + msg, "error");
+          if (!/Object has already been disposed|Tokenizer instance already deleted|deleted object/i.test(msg)) {
+            try { await disposeEngineSafely(activeInstance); }
+            catch (disposeErr) { log("舊引擎清理提示：" + (disposeErr?.message || String(disposeErr)), "error"); }
+          } else {
+            // disposed／Tokenizer 已刪除代表物件不可再呼叫 unload，避免二次釋放。
+            disposedEngines.add(activeInstance);
+            log("偵測到已釋放的引擎物件；略過二次 unload。", "ok");
+          }
+          setEngineState("error", "引擎資源已失效。已停止重用舊引擎，請點擊『載入模型』重新初始化。原始錯誤：" + msg, "error");
         } else {
           setEngineState("ready", "本次生成失敗，模型仍保留，可重新嘗試：" + msg, "error");
         }
