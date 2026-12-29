@@ -330,21 +330,30 @@ async function loadModel(){
       // 修正部分 WebLLM ModelRecord.overrides 同時啟用 context window
       // 與 sliding window 的衝突。保留模型原本的 context_window_size，
       // 並將 sliding_window_size 設為 -1（停用）。
+      // 對「目前要載入的模型」強制修正，而非只依賴條件判斷。
+      // WebLLM 會從 appConfig.model_list 的 ModelRecord.overrides 讀取這兩個值。
       const safeModelList = baseConfig.model_list.map(record => {
         if (!record || typeof record !== "object") return record;
-        const overrides = { ...(record.overrides || {}) };
-        const contextSize = Number(overrides.context_window_size);
-        const slidingSize = Number(overrides.sliding_window_size);
-        if (contextSize > 0 && slidingSize > 0) {
-          overrides.sliding_window_size = -1;
-        }
+        if (record.model_id !== targetModel) return record;
+        const overrides = {
+          ...(record.overrides || {}),
+          context_window_size: 4096,
+          sliding_window_size: -1
+        };
         return { ...record, overrides };
       });
+      const selectedRecord = safeModelList.find(item => item?.model_id === targetModel);
+      if (!selectedRecord) throw new Error("修正後找不到所選模型設定。");
+      if (Number(selectedRecord.overrides?.context_window_size) > 0 &&
+          Number(selectedRecord.overrides?.sliding_window_size) > 0) {
+        throw new Error("模型上下文設定修正未生效，已中止載入。");
+      }
       const appConfig = {
         ...baseConfig,
         model_list: safeModelList,
         cacheBackend: "indexeddb"
       };
+      log("已套用模型專屬設定：context_window_size=4096、sliding_window_size=-1。", "ok");
       let candidate = null;
       try {
         candidate = new webllmModule.MLCEngine({
