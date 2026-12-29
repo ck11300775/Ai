@@ -42,7 +42,7 @@ main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-i
       <button id="unloadBtn">卸載</button>
     </div>
     <div id="status">尚未載入模型。請先確認使用支援 WebGPU 的瀏覽器，並透過 HTTPS 或 localhost 開啟。</div>
-    <p class="hint">模型檔案首次使用時從網路下載並快取在此瀏覽器；下載後推論在本機執行，不需 API 金鑰。模型清單由 WebLLM 實際內建清單取得，只列出 Llama／Phi，不會假裝未驗證的模型可用。iPhone 若記憶體不足，可能無法載入較大的模型。</p>
+    <p class="hint">模型檔案首次使用時從網路下載並快取在此瀏覽器；下載後推論在本機執行，不需 API 金鑰。模型清單由 WebLLM 實際內建清單取得，包含相容的 Gemma／Llama／Phi 模型；Gemma 4 E2B q4f32 優先顯示。此版本約需 3.9 GB GPU 記憶體，且不要求 shader-f16；iPhone 若記憶體不足，仍可能無法載入。</p>
   </section>
 
   <section class="card" id="toolsArea">
@@ -257,7 +257,7 @@ async function scanModels(){
     await checkWebGPUAdapter();
     log("正在取得 WebLLM 內建模型清單……");
     if(!webllmModule) {
-      if(!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/+esm").catch(err => {
+      if(!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm").catch(err => {
         webllmModulePromise = null;
         throw err;
       });
@@ -265,8 +265,17 @@ async function scanModels(){
     }
     const list=webllmModule?.prebuiltAppConfig?.model_list;
     if(!Array.isArray(list)) throw new Error("WebLLM 沒有提供有效的 model_list；已停止，避免發生 model_list.find 錯誤。");
-    const supported=list.filter(x=>x && typeof x.model_id==="string" && /llama|phi/i.test(x.model_id));
-    if(!supported.length) throw new Error("目前 WebLLM 版本沒有找到內建 Llama／Phi 模型。");
+    const supported=list.filter(x=>x && typeof x.model_id==="string" && /gemma|llama|phi/i.test(x.model_id));
+    if(!supported.length) throw new Error("目前 WebLLM 版本沒有找到內建 Gemma／Llama／Phi 模型。");
+    // Gemma 4 E2B q4f32 放在第一個：不要求 shader-f16，但仍需約 3.9 GB VRAM。
+    const modelPriority=id=>{
+      if(/^gemma-4-E2B-it-q4f32_1-MLC$/i.test(id)) return 0;
+      if(/^gemma-4-E2B-it-q4f16_1-MLC$/i.test(id)) return 1;
+      if(/gemma/i.test(id)) return 2;
+      if(/llama/i.test(id)) return 3;
+      return 4;
+    };
+    supported.sort((a,b)=>modelPriority(a.model_id)-modelPriority(b.model_id));
     const select=$("modelSelect"), previous=select.value;
     select.replaceChildren();
     for(const item of supported){
@@ -275,7 +284,7 @@ async function scanModels(){
     }
     if(supported.some(x=>x.model_id===previous)) select.value=previous;
     else {
-      const preferred=supported.find(x=>/Llama-3\.2-1B/i.test(x.model_id)) || supported.find(x=>/Llama/i.test(x.model_id)) || supported[0];
+      const preferred=supported.find(x=>/^gemma-4-E2B-it-q4f32_1-MLC$/i.test(x.model_id)) || supported.find(x=>/gemma/i.test(x.model_id)) || supported.find(x=>/Llama-3\.2-1B/i.test(x.model_id)) || supported.find(x=>/Llama/i.test(x.model_id)) || supported[0];
       select.value=preferred.model_id;
     }
     showModelDate();
@@ -308,7 +317,7 @@ async function loadModel(){
         await disposeEngineSafely(previous);
       }
       if (!webllmModule) {
-        if (!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/+esm").catch(err => {
+        if (!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm").catch(err => {
           webllmModulePromise = null;
           throw err;
         });
@@ -317,7 +326,7 @@ async function loadModel(){
       const baseConfig = webllmModule?.prebuiltAppConfig;
       if (!baseConfig || !Array.isArray(baseConfig.model_list)) throw new Error("WebLLM 內建模型清單不存在；請確認 CDN 載入狀態。");
       const modelRecord = baseConfig.model_list.find(item => item?.model_id === targetModel);
-      if (!modelRecord || !/llama|phi/i.test(modelRecord.model_id)) throw new Error("所選模型不在 WebLLM 內建 Llama／Phi 清單中。");
+      if (!modelRecord || !/gemma|llama|phi/i.test(modelRecord.model_id)) throw new Error("所選模型不在 WebLLM 內建 Gemma／Llama／Phi 清單中。");
       const appConfig = { ...baseConfig, cacheBackend: "indexeddb" };
       let candidate = null;
       try {
@@ -636,7 +645,7 @@ $("clearBtn").addEventListener("click",()=>{
 });
 if(hasPin()){ $("lockHint").textContent="已設定本機 PIN。按「立即鎖定」可鎖定介面。"; }
 setEngineState("idle","本機記憶與對話載入完成。","ok");
-log("系統初始化完成。請按「搜尋相容模型」取得 Llama／Phi 清單。");
+log("系統初始化完成。請按「搜尋相容模型」取得 Gemma／Llama／Phi 清單；Gemma 4 E2B q4f32 優先顯示。");
 log("外援功能僅準備匿名化提示詞，不會自動傳送資料。");
 </script>
 </body>
