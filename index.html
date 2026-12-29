@@ -327,7 +327,24 @@ async function loadModel(){
       if (!baseConfig || !Array.isArray(baseConfig.model_list)) throw new Error("WebLLM 內建模型清單不存在；請確認 CDN 載入狀態。");
       const modelRecord = baseConfig.model_list.find(item => item?.model_id === targetModel);
       if (!modelRecord || !/gemma|llama|phi/i.test(modelRecord.model_id)) throw new Error("所選模型不在 WebLLM 內建 Gemma／Llama／Phi 清單中。");
-      const appConfig = { ...baseConfig, cacheBackend: "indexeddb" };
+      // 修正部分 WebLLM ModelRecord.overrides 同時啟用 context window
+      // 與 sliding window 的衝突。保留模型原本的 context_window_size，
+      // 並將 sliding_window_size 設為 -1（停用）。
+      const safeModelList = baseConfig.model_list.map(record => {
+        if (!record || typeof record !== "object") return record;
+        const overrides = { ...(record.overrides || {}) };
+        const contextSize = Number(overrides.context_window_size);
+        const slidingSize = Number(overrides.sliding_window_size);
+        if (contextSize > 0 && slidingSize > 0) {
+          overrides.sliding_window_size = -1;
+        }
+        return { ...record, overrides };
+      });
+      const appConfig = {
+        ...baseConfig,
+        model_list: safeModelList,
+        cacheBackend: "indexeddb"
+      };
       let candidate = null;
       try {
         candidate = new webllmModule.MLCEngine({
