@@ -34,15 +34,14 @@ main{max-width:850px;margin:0 auto;padding:18px 0 30px}.top{display:flex;align-i
     <h2>模型</h2>
     <div class="row">
       <select id="modelSelect" class="grow">
-        <option value="">按「搜尋相容模型」載入可用清單</option>
+        <option value="gemma3-1b-it-q4f16_1-MLC">Gemma 3 1B（2025）</option>
       </select>
       <span id="modelDate" aria-live="polite" style="white-space:nowrap;font-size:13px;opacity:.7">發布日期：—</span>
-      <button id="scanBtn">搜尋相容模型</button>
       <button class="primary" id="loadBtn">載入模型</button>
       <button id="unloadBtn">卸載</button>
     </div>
     <div id="status">尚未載入模型。請先確認使用支援 WebGPU 的瀏覽器，並透過 HTTPS 或 localhost 開啟。</div>
-    <p class="hint">模型檔案首次使用時從網路下載並快取在此瀏覽器；下載後推論在本機執行，不需 API 金鑰。模型清單由 WebLLM 實際內建清單取得，包含相容的 Gemma／Llama／Phi 模型；Gemma 4 E2B q4f32 優先顯示。此版本約需 3.9 GB GPU 記憶體，且不要求 shader-f16；iPhone 若記憶體不足，仍可能無法載入。</p>
+    <p class="hint">模型檔案首次使用時從網路下載並快取在此瀏覽器；下載後推論在本機執行，不需 API 金鑰。本程式僅提供 Gemma 3 1B（q4f16）單一模型。首次使用需下載模型檔並快取；實際記憶體需求仍依裝置與瀏覽器而異，iPhone 若 WebGPU 資源不足仍可能無法載入。</p>
   </section>
 
   <section class="card" id="toolsArea">
@@ -146,7 +145,6 @@ function setEngineState(newState, statusMsg, statusType="") {
     $("status").textContent = labels[newState] || newState;
     $("status").className = statusType === "error" ? "status-bad" : statusType === "ok" ? "status-good" : "";
   }
-  $("scanBtn").disabled = busy;
   $("modelSelect").disabled = busy;
   $("loadBtn").disabled = busy;
   $("unloadBtn").disabled = busy || !engine;
@@ -231,69 +229,41 @@ async function checkWebGPUAdapter(){
   if(!adapter) throw new Error("瀏覽器有 WebGPU API，但目前無法取得相容 GPU Adapter。請關閉其他高耗能分頁、重新開啟瀏覽器，或確認裝置支援。");
   return adapter;
 }
-// 各模型（原始版本）的發布日期；量化或格式轉換版沿用同一日期。順序：較特定的名稱在前。
-const RELEASE_DATES=[
-  [/^DeepSeek-R1-Distill-Llama/,"2025年1月20日"],
-  [/^Hermes-2-Pro-/,"2024年5月"],
-  [/^Hermes-2-Theta-/,"2024年6月"],
-  [/^Hermes-3-Llama-3\.1-/,"2024年8月"],
-  [/^Hermes-3-Llama-3\.2-/,"2024年12月"],
-  [/^TinyLlama-.*-v0\.4-/,"2023年11月4日"],
-  [/^TinyLlama-.*-v1\.0-/,"2023年12月"],
-  [/^Llama-2-/,"2023年7月18日"],
-  [/^Llama-3-/,"2024年4月18日"],
-  [/^Llama-3\.1-/,"2024年7月23日"],
-  [/^Llama-3\.2-/,"2024年9月25日"],
-  [/^phi-1_5-/,"2023年9月"],
-  [/^phi-2-/,"2023年12月12日"],
-  [/^Phi-3-mini-/,"2024年4月23日"],
-  [/^Phi-3\.5-/,"2024年8月20日"],
-  [/^Phi-4-mini-/,"2025年2月26日"]
-];
-const releaseDate=id=>RELEASE_DATES.find(([re])=>re.test(id))?.[1]??"未收錄";
-function showModelDate(){const id=$("modelSelect").value; $("modelDate").textContent="發布日期："+(id?releaseDate(id):"—");}
+// 本程式固定只提供 Gemma 3 1B。
+const FIXED_MODEL_ID = "gemma3-1b-it-q4f16_1-MLC";
+const RELEASE_DATE = "2025年3月12日";
+const releaseDate = id => id === FIXED_MODEL_ID ? RELEASE_DATE : "未收錄";
+function showModelDate(){ $("modelDate").textContent = "發布日期：" + RELEASE_DATE; }
 async function scanModels(){
-  try{
+  // 保留舊版呼叫相容性，但不再掃描或顯示其他模型。
+  try {
     await checkWebGPUAdapter();
-    log("正在取得 WebLLM 內建模型清單……");
-    if(!webllmModule) {
-      if(!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm").catch(err => {
+    if (!webllmModule) {
+      if (!webllmModulePromise) webllmModulePromise = import("https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm").catch(err => {
         webllmModulePromise = null;
         throw err;
       });
       webllmModule = await webllmModulePromise;
     }
-    const list=webllmModule?.prebuiltAppConfig?.model_list;
-    if(!Array.isArray(list)) throw new Error("WebLLM 沒有提供有效的 model_list；已停止，避免發生 model_list.find 錯誤。");
-    const supported=list.filter(x=>x && typeof x.model_id==="string" && /gemma|llama|phi/i.test(x.model_id));
-    if(!supported.length) throw new Error("目前 WebLLM 版本沒有找到內建 Gemma／Llama／Phi 模型。");
-    // Gemma 4 E2B q4f32 放在第一個：不要求 shader-f16，但仍需約 3.9 GB VRAM。
-    const modelPriority=id=>{
-      if(/^gemma-4-E2B-it-q4f32_1-MLC$/i.test(id)) return 0;
-      if(/^gemma-4-E2B-it-q4f16_1-MLC$/i.test(id)) return 1;
-      if(/gemma/i.test(id)) return 2;
-      if(/llama/i.test(id)) return 3;
-      return 4;
-    };
-    supported.sort((a,b)=>modelPriority(a.model_id)-modelPriority(b.model_id));
-    const select=$("modelSelect"), previous=select.value;
+    const list = webllmModule?.prebuiltAppConfig?.model_list;
+    const record = Array.isArray(list) ? list.find(x => x?.model_id === FIXED_MODEL_ID) : null;
+    if (!record) throw new Error("目前載入的 WebLLM 0.2.86 內建清單找不到 Gemma 3 1B；請勿改用其他模型。");
+    const select = $("modelSelect");
     select.replaceChildren();
-    for(const item of supported){
-      const option=document.createElement("option"); option.value=item.model_id; option.textContent=`${item.model_id}（${releaseDate(item.model_id)}）`;
-      select.append(option);
-    }
-    if(supported.some(x=>x.model_id===previous)) select.value=previous;
-    else {
-      const preferred=supported.find(x=>/^gemma-4-E2B-it-q4f32_1-MLC$/i.test(x.model_id)) || supported.find(x=>/gemma/i.test(x.model_id)) || supported.find(x=>/Llama-3\.2-1B/i.test(x.model_id)) || supported.find(x=>/Llama/i.test(x.model_id)) || supported[0];
-      select.value=preferred.model_id;
-    }
+    const option = document.createElement("option");
+    option.value = FIXED_MODEL_ID;
+    option.textContent = "Gemma 3 1B（2025年3月12日）";
+    select.append(option);
+    select.value = FIXED_MODEL_ID;
     showModelDate();
-    log(`找到 ${supported.length} 個內建 Llama／Phi 模型。請依裝置記憶體選擇。`,"ok");
-  }catch(err){log("搜尋模型失敗："+(err?.message||String(err)),"error");}
+    log("已確認唯一可用模型：Gemma 3 1B。", "ok");
+  } catch(err) {
+    log("模型檢查失敗：" + (err?.message || String(err)), "error");
+  }
 }
 async function loadModel(){
   const targetModel = $("modelSelect").value;
-  if (!targetModel) { log("請先搜尋並選擇模型。", "error"); return; }
+  if (targetModel !== FIXED_MODEL_ID) { log("此版本只允許載入 Gemma 3 1B。", "error"); return; }
   if (["loading", "generating", "unloading"].includes(engineState)) {
     log("目前模型操作尚未完成，請稍候再載入或切換。", "error");
     return;
@@ -326,15 +296,13 @@ async function loadModel(){
       const baseConfig = webllmModule?.prebuiltAppConfig;
       if (!baseConfig || !Array.isArray(baseConfig.model_list)) throw new Error("WebLLM 內建模型清單不存在；請確認 CDN 載入狀態。");
       const modelRecord = baseConfig.model_list.find(item => item?.model_id === targetModel);
-      if (!modelRecord || !/gemma|llama|phi/i.test(modelRecord.model_id)) throw new Error("所選模型不在 WebLLM 內建 Gemma／Llama／Phi 清單中。");
+      if (!modelRecord || modelRecord.model_id !== FIXED_MODEL_ID) throw new Error("WebLLM 0.2.86 內建清單中找不到 Gemma 3 1B；已停止載入。");
       // 修正部分 WebLLM ModelRecord.overrides 同時啟用 context window
       // 與 sliding window 的衝突。保留模型原本的 context_window_size，
       // 並將 sliding_window_size 設為 -1（停用）。
       // 對「目前要載入的模型」強制修正，而非只依賴條件判斷。
       // WebLLM 會從 appConfig.model_list 的 ModelRecord.overrides 讀取這兩個值。
-      const safeModelList = baseConfig.model_list.map(record => {
-        if (!record || typeof record !== "object") return record;
-        if (record.model_id !== targetModel) return record;
+      const safeModelList = baseConfig.model_list.filter(record => record && record.model_id === FIXED_MODEL_ID).map(record => {
         const overrides = {
           ...(record.overrides || {}),
           context_window_size: 4096,
@@ -413,7 +381,6 @@ $("modelSelect").addEventListener("change", () => {
   showModelDate();
   $("loadBtn").textContent = engine && activeModelId && $("modelSelect").value !== activeModelId ? "切換模型" : "載入模型";
 });
-$("scanBtn").addEventListener("click", scanModels);
 $("loadBtn").addEventListener("click", loadModel);
 $("unloadBtn").addEventListener("click", unloadModel);
 // 不在 pagehide 自動卸載模型：iOS Safari 可能只是暫停／快取頁面，
@@ -670,8 +637,10 @@ $("clearBtn").addEventListener("click",()=>{
   messages=[];localStorage.removeItem(HISTORY_KEY);renderChat();log("本機對話記錄已清除。","ok");
 });
 if(hasPin()){ $("lockHint").textContent="已設定本機 PIN。按「立即鎖定」可鎖定介面。"; }
+$("modelSelect").value = FIXED_MODEL_ID;
+showModelDate();
 setEngineState("idle","本機記憶與對話載入完成。","ok");
-log("系統初始化完成。請按「搜尋相容模型」取得 Gemma／Llama／Phi 清單；Gemma 4 E2B q4f32 優先顯示。");
+log("系統初始化完成。唯一可載入模型：Gemma 3 1B。");
 log("外援功能僅準備匿名化提示詞，不會自動傳送資料。");
 </script>
 </body>
